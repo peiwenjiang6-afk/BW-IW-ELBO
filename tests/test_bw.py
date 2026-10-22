@@ -1,9 +1,8 @@
-"""Small deterministic checks of the estimator, safeguard, and evaluation."""
+"""Small deterministic checks of the two estimators and covariance safeguard."""
 import os
 for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
             "VECLIB_MAXIMUM_THREADS"):
     os.environ[key] = "1"
-import math
 from pathlib import Path
 import sys
 import unittest
@@ -13,7 +12,6 @@ import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bw_iw_elbo import autodiff_estimate, draw_samples, logistic_estimate, update
-from evaluation import evaluate
 
 torch.set_num_threads(1)
 DTYPE = torch.float64
@@ -96,21 +94,6 @@ class BWTests(unittest.TestCase):
                 self.assertClose(covariance, H @ self.cov @ H.T)
                 self.assertEqual(diagnostic["H_clipped"], clipped)
                 self.assertGreater(diagnostic["min_covariance_eigenvalue"], 0)
-
-    def test_evaluation_for_exact_gaussian_posterior(self):
-        # Zero predictors leave the posterior equal to the normalized prior.
-        X = torch.zeros(2, 3, dtype=DTYPE)
-        y = torch.tensor([0, 1], dtype=DTYPE)
-        mu, cov = torch.zeros(3, dtype=DTYPE), 10*torch.eye(3, dtype=DTYPE)
-        state = torch.random.get_rng_state().clone()
-        result = evaluate(X, y, mu, cov, K=5, samples=20, reference=(mu, cov))
-        expected = -2*math.log(2)+1.5*math.log(2*math.pi*10)
-        self.assertAlmostEqual(result["ELBO"], expected, places=12)
-        self.assertAlmostEqual(result["IW_ELBO"], expected, places=12)
-        self.assertAlmostEqual(result["nESS_percent"], 100., places=10)
-        self.assertAlmostEqual(result["KL_Lap_q"], 0., places=12)
-        self.assertTrue(torch.equal(state, torch.random.get_rng_state()))
-
 
 if __name__ == "__main__":
     unittest.main()

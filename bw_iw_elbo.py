@@ -23,7 +23,11 @@ def _check_samples(mu, cov, eps):
 
 
 def draw_samples(groups, K, dimension, generator=None):
-    """Preserve the Census draw layout: groups separate (dimension, K) draws."""
+    """Draw independent standard normals with shape (groups, K, dimension).
+
+    Each group is generated as a (dimension, K) array and transposed.
+    Supply a CPU torch.Generator to control the random stream.
+    """
     if min(groups, K, dimension) < 1:
         raise ValueError("groups, K and dimension must be positive")
     return torch.stack([
