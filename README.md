@@ -3,10 +3,7 @@
 Core implementation of full-covariance Gaussian variational inference using
 the Bures-Wasserstein geometry and an importance-weighted ELBO. The package
 provides the Hessian-form algorithm, an optimized logistic-regression
-estimator, and a small correlated-Gaussian example. Its scope is the core
-method and an illustrative example; paper-specific experimental pipelines
-and benchmark reproduction are outside this release.
-
+estimator, and a small correlated-Gaussian example.
 ## Quick start
 
 Tested with Python 3.12 and PyTorch 2.7.0. All inputs use CPU `torch.float64`.
