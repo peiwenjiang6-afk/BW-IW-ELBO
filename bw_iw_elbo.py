@@ -40,9 +40,8 @@ def draw_samples(groups, K, dimension, generator=None):
 def logistic_estimate(X, y, mu, cov, eps, prior_variance=10., chunk_groups=5):
     """Optimized logistic a,S estimates; eps is (groups,K,d).
 
-    The Gaussian prior is N(0, prior_variance I). Each group contributes its
-    first sample, with no extra K multiplier. Hessians are aggregated exactly
-    in real arithmetic; no Stein estimator or diagonal restriction is used.
+    The Gaussian prior is N(0, prior_variance I). Average contributions from
+    all particles, aggregating logistic curvature before forming the Hessian.
     """
     _check_samples(mu, cov, eps)
     if not math.isfinite(prior_variance) or prior_variance <= 0 or chunk_groups < 1:
@@ -63,7 +62,8 @@ def logistic_estimate(X, y, mu, cov, eps, prior_variance=10., chunk_groups=5):
         e = eps[start:start+chunk_groups]
         B = len(e)
         z = mu + e @ L.T
-        logits = X @ z.reshape(B*K, d).T
+        points = z.reshape(B*K, d)
+        logits = X @ points.T
         ll = -F.binary_cross_entropy_with_logits(logits, y[:, None].expand_as(logits),
                                                   reduction='none').sum(0).reshape(B, K)
         lp = ll-z.square().sum(-1)/(2*prior_variance)
@@ -75,11 +75,11 @@ def logistic_estimate(X, y, mu, cov, eps, prior_variance=10., chunk_groups=5):
         if not math.isfinite(error) or error > .05:
             raise FloatingPointError(f'BW log-q round-trip error {error}')
         lw = lp-lq
-        alpha = torch.softmax(lw, 1)[:, 0]
+        alpha = torch.softmax(lw, 1).reshape(-1)
         w = alpha.square()
-        p = torch.sigmoid(logits[:, ::K])
-        gp = (X.T @ (y[:, None]-p)).T-z[:, 0]/prior_variance
-        h = gp+(z[:, 0]-mu)@precision
+        p = torch.sigmoid(logits)
+        gp = (X.T @ (y[:, None]-p)).T-points/prior_variance
+        h = gp+(points-mu)@precision
         mean += (w[:, None]*h).sum(0)
         outer += torch.einsum('b,bi,bj->ij', 2*w*(1-alpha), h, h)
         curvature += (p*(1-p))@w
@@ -87,17 +87,16 @@ def logistic_estimate(X, y, mu, cov, eps, prior_variance=10., chunk_groups=5):
         elbo += float(lw.mean(1).sum())
         iw += float((torch.logsumexp(lw, 1)-math.log(K)).sum())
     eye = torch.eye(d, dtype=mu.dtype)
-    S = (-X.T@(X*curvature[:, None])+weight_sum*(precision-eye/prior_variance)+outer)/M
-    return mean/M, (S+S.T)/2, dict(training_ELBO=elbo/M, training_IW_ELBO=iw/M,
+    S = (-X.T@(X*curvature[:, None])+weight_sum*(precision-eye/prior_variance)+outer)/(M*K)
+    return mean/(M*K), (S+S.T)/2, dict(training_ELBO=elbo/M, training_IW_ELBO=iw/M,
                                  max_logq_error=max_error)
 
 
 def autodiff_estimate(log_target, mu, cov, eps):
     """Reference estimator for a smooth scalar log_target(z), z of shape (d,).
 
-    log_target may omit its normalizing constant. This general implementation
-    differentiates each first sample separately and is slower than the
-    specialized logistic implementation.
+    log_target may omit its normalizing constant. We differentiate it at
+    each particle and average the contributions across groups and particles.
     """
     _check_samples(mu, cov, eps)
     mu, cov, eps = mu.detach(), cov.detach(), eps.detach()
@@ -110,16 +109,17 @@ def autodiff_estimate(log_target, mu, cov, eps):
             z = mu + e @ L.T
             lp = torch.stack([log_target(point) for point in z])
             lq = -.5*(d*math.log(2*math.pi) + e.square().sum(-1)) - L.diag().log().sum()
-            alpha = torch.softmax(lp-lq, dim=0)[0]
-        with torch.enable_grad():
-            z0 = z[0].detach().requires_grad_(True)
-            gp = torch.autograd.grad(log_target(z0), z0)[0]
-            hp = torch.autograd.functional.hessian(log_target, z0, vectorize=True)
-        h = gp.detach() + precision @ (z0.detach()-mu)
-        a += alpha.square() * h
-        S += alpha.square() * (hp.detach() + precision
-                              + 2*(1-alpha)*torch.outer(h, h))
-    return a/groups, (S+S.T)/(2*groups)
+            weights = torch.softmax(lp-lq, dim=0)
+        for point, alpha in zip(z, weights):
+            with torch.enable_grad():
+                sample = point.detach().requires_grad_(True)
+                gp = torch.autograd.grad(log_target(sample), sample)[0]
+                hp = torch.autograd.functional.hessian(log_target, sample, vectorize=True)
+            h = gp.detach() + precision @ (point-mu)
+            a += alpha.square() * h
+            S += alpha.square() * (hp.detach() + precision
+                                   + 2*(1-alpha)*torch.outer(h, h))
+    return a/(groups*K), (S+S.T)/(2*groups*K)
 
 
 @torch.no_grad()

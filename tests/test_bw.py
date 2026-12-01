@@ -44,16 +44,16 @@ class BWTests(unittest.TestCase):
                 expected_a = torch.zeros_like(self.mu)
                 expected_S = torch.zeros_like(self.cov)
                 for group in groups:
-                    alpha = torch.softmax(torch.stack(
-                        [log_weight(z) for z in group]), 0)[0].detach()
-                    z = group[0].detach().requires_grad_(True)
-                    gradient = torch.autograd.grad(log_weight(z), z)[0]
-                    hessian = torch.autograd.functional.hessian(log_weight, z)
-                    expected_a += alpha.square()*gradient
-                    expected_S += alpha.square()*(
-                        hessian + 2*(1-alpha)*torch.outer(gradient, gradient))
-                expected_a /= len(groups)
-                expected_S /= len(groups)
+                    weights = torch.softmax(torch.stack([log_weight(z) for z in group]), 0)
+                    for point, alpha in zip(group, weights):
+                        z = point.detach().requires_grad_(True)
+                        gradient = torch.autograd.grad(log_weight(z), z)[0]
+                        hessian = torch.autograd.functional.hessian(log_weight, z)
+                        expected_a += alpha.square()*gradient
+                        expected_S += alpha.square()*(
+                            hessian + 2*(1-alpha)*torch.outer(gradient, gradient))
+                expected_a /= len(groups) * K
+                expected_S /= len(groups) * K
                 a, S = autodiff_estimate(log_target, self.mu, self.cov, eps)
                 self.assertClose(a, expected_a)
                 self.assertClose(S, expected_S)

@@ -39,16 +39,15 @@ binary response vector `y` of shape `(N,)`. Add an intercept column to `X` if
 desired. The prior is `N(0, prior_variance * I)` on all coefficients. The
 optimized function batches log densities and scores and aggregates analytic
 curvature contributions before constructing the weighted Hessian matrix.
-The general estimator obtains each first-sample Hessian by automatic
-differentiation. Both implement the same Hessian-form estimator.
+The general estimator uses automatic differentiation at each particle.
 
 ## Numerical conventions
 
 - The Gaussian covariance is full and positive definite. Cholesky
   decomposition is used for sampling; off-diagonal entries are unrestricted.
-- Each group contains `K` importance samples. The estimator uses the first
-  sample's squared normalized weight and averages across groups, with no
-  additional factor of `K`. Step sizes must follow this convention.
+- The all-index BW estimator normalizes importance weights within each group
+  and averages the Hessian-form contributions over all `M * K` particles.
+  This estimates the BW gradient of `IW-ELBO_K / K` for the shared Gaussian.
 - The ascent update is `mu_new = mu + step_size * a` and
   `cov_new = H @ cov @ H.T`, where `H = I + step_size * S`. The safeguard
   clips eigenvalues of `H` to `[0.1, 1.5]`. These are update-factor bounds,
